@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rastreador de Asistencia y Calendario Escolar</title>
+  <meta name="theme-color" content="#ffffff"/>
+  <link rel="manifest" href="manifest.webmanifest">
+  <style>
+    :root{
+      --bg:#ffffff; --fg:#000000; --accent:#1e88e5; --accent-active:#1565c0; --border:#e5e5e5;
+      --present:#e8f5e9; --excused:#e3f2fd; --unexcused:#ffebee;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+    header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--border);padding:1rem;z-index:10}
+    main{display:grid;gap:1rem;grid-template-columns:1fr;max-width:1100px;margin:0 auto;padding:1rem}
+    .card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:1rem;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+    input, select{width:100%;padding:.6rem .7rem;border:1px solid var(--border);border-radius:10px;background:#fff;color:var(--fg)}
+    .buttons{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+    .btn{appearance:none;border:none;background:var(--accent);color:#fff;padding:.6rem .8rem;border-radius:10px;cursor:pointer;font-weight:600}
+    .btn:active{background:var(--accent-active)}
+    .btn-outline{background:#fff;color:var(--accent);border:1px solid var(--accent)}
+    .btn-small{padding:.35rem .6rem;border-radius:8px;font-size:.85rem}
+    .subject{display:flex;align-items:center;justify-content:space-between;border:1px solid var(--border);border-radius:10px;padding:.6rem;margin-top:.5rem}
+    .kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin-top:.5rem}
+    .box{padding:.5rem;border:1px solid var(--border);border-radius:8px;text-align:center;font-size:.85rem}
+    .calendar .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:.25rem}
+    .day{border:1px solid var(--border);border-radius:8px;padding:.4rem;min-height:72px;display:flex;flex-direction:column;gap:.25rem}
+    .tiny{font-size:.8rem;opacity:.8}
+    @media (min-width:900px){ main{grid-template-columns:1.2fr .8fr} }
+  </style>
+</head>
+<body>
+  
+
+<header style="position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;padding:0.6rem 1rem;border-bottom:1px solid var(--border);background:var(--bg);z-index:999">
+  <div style="display:flex;align-items:center;gap:0.9rem">
+    <h1 style="margin:0;font-size:1.45rem">Rastreador de Asistencia</h1>
+    <button id="goToToday" class="btn btn-outline" title="Ir a hoy" style="padding:.45rem .6rem;font-size:.92rem" onclick="(function(){const id='day-'+(new Date()).toISOString().slice(0,10); const node=document.getElementById(id); if(node) { node.scrollIntoView({behavior:'smooth', block:'center'}); } else { alert('No hay clases programadas hoy o el día no está en el calendario.'); } })()">Ir a hoy</button> <button id="openProfile" class="btn" style="padding:.45rem .6rem;font-size:.92rem" onclick="window.openProfile && window.openProfile()">Perfil</button>
+  </div>
+  <div style="font-size:0.85rem;color:var(--fg);opacity:0.9">by Samuel Sznajder</div>
+</header>
+
+<div id="notifications" class="card" style="max-width:1100px;margin:0 auto 1rem;padding:.75rem;"><strong>Notificaciones</strong><div id="notificationsList" class="tiny" style="margin-top:.5rem">No hay notificaciones.</div></div>
+
+  <main>
+    <section class="card" id="setup">
+      <h2>Plan semanal y materias</h2>
+      <div style="display:grid;gap:.6rem;grid-template-columns:2fr 1fr 1fr">
+        <div><label>Nombre de la materia</label><input id="subjectName" type="text" placeholder="Ej. Física"></div>
+        <div><label>Día</label><select id="daySelect"><option value="1">Lunes</option><option value="2">Martes</option><option value="3">Miércoles</option><option value="4">Jueves</option><option value="5">Viernes</option><option value="6">Sábado</option><option value="0">Domingo</option></select></div>
+        <div><label>Hora</label><input id="timeSelect" type="time" value="08:00"></div>
+      </div>
+      <div class="buttons">
+        <button id="addSubjectBtn" class="btn">Añadir</button>
+        <button id="clearAllBtn" class="btn btn-outline">Borrar todo</button>
+      </div>
+      <div id="subjectList" style="margin-top:.75rem"></div>
+    </section>
+
+    <section class="card">
+      <h2>Hoy</h2>
+      <div class="buttons">
+        
+      </div>
+      <div id="todayClasses" style="margin-top:.6rem"></div>
+    </section>
+
+    <section class="card">
+      <h2>Calendario escolar</h2>
+      <div id="calendar" style="margin-top:.6rem"></div>
+    </section>
+
+    <section class="card">
+      <h2>Estadísticas</h2>
+      <div id="stats" style="margin-top:.6rem"></div>
+    </section>
+  </main>
+
+<script>
+// Robustized JS to avoid failures when opened via file://
+// Storage keys
+const STORAGE = { subjects:'ras_subs_v2', schedule:'ras_sched_v2', attendance:'ras_att_v2', holidays:'ras_hols_v2' };
+const START = new Date('2025-09-11'); const END = new Date('2026-06-19');
+const oneDay = 24*60*60*1000;
+const PRESET_HOLIDAYS = ['2025-10-12','2025-11-01','2025-12-06','2025-12-08',
+  '2025-12-22','2025-12-23','2025-12-24','2025-12-25','2025-12-26','2025-12-27','2025-12-28','2025-12-29','2025-12-30','2025-12-31',
+  '2026-01-01','2026-01-02','2026-01-03','2026-01-04','2026-01-05','2026-01-06','2026-01-07',
+  '2026-03-30','2026-03-31','2026-04-01','2026-04-02','2026-04-03','2026-04-04','2026-04-05',
+  '2026-05-01','2026-05-30'];
+
+// helpers
+function safeLoad(k, d){ try{ const v = localStorage.getItem(k); return v?JSON.parse(v):d;}catch(e){console.warn('load failed',k,e); return d;} }
+function safeSave(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){console.warn('save failed',k,e);} }
+function fmt(d){ return d.toISOString().slice(0,10); }
+function parseTime(t){ if(!t) return 0; const [h,m]=t.split(':').map(Number); return h*60+m; }
+function uuid(){ if(window.crypto && crypto.randomUUID) return crypto.randomUUID(); return 'id-'+Math.random().toString(36).slice(2,10); }
+
+// data
+let subjects = safeLoad(STORAGE.subjects, []); // {id,name}
+let schedule = safeLoad(STORAGE.schedule, []);   // {id,subjectId,dow,time}
+let attendance = safeLoad(STORAGE.attendance, {}); // { 'YYYY-MM-DD': { subjectId: 'P'|'J'|'NJ' } }
+let holidays = safeLoad(STORAGE.holidays, PRESET_HOLIDAYS);
+
+// Only register service worker if served over http(s) and SW supported
+try{
+  if (location.protocol.startsWith('http') && 'serviceWorker' in navigator){
+    navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw reg failed',e));
+  } else {
+    console.log('Skipping service worker (not http or unsupported).');
+  }
+}catch(e){console.warn('sw try failed',e);}
+
+// ensure default attendance for a date if not holiday/weekend
+function isHoliday(dateStr){
+  try{
+    const d = new Date(dateStr);
+    if (d.getDay()===0 || d.getDay()===6) return true;
+    return holidays.includes(dateStr);
+  }catch(e){ return false; }
+}
+function classesForDate(dateStr){
+  const d = new Date(dateStr); const dow = d.getDay();
+  return schedule.filter(s=>s.dow===dow).map(s=>({ scheduleId:s.id, subjectId:s.subjectId, time:s.time }));
+}
+function ensureDefaultAttendance(dateStr){
+  if (isHoliday(dateStr)) return;
+  attendance[dateStr] = attendance[dateStr] || {};
+  classesForDate(dateStr).forEach(c=>{
+    if (!attendance[dateStr][c.subjectId]) attendance[dateStr][c.subjectId]='P';
+  });
+  safeSave(STORAGE.attendance, attendance);
+}
+
+// DOM elements
+const el = id => document.getElementById(id);
+function elCreate(tag, cls, inner){ const e=document.createElement(tag); if(cls) e.className=cls; if(inner!==undefined) e.innerHTML=inner; return e; }
+
+// Rendering
+function renderSubjects(){
+  const container = el('subjectList'); container.innerHTML='';
+  subjects.forEach(s=>{
+    const wrap = elCreate('div','');
+    const box = elCreate('div','subject');
+    const left = elCreate('div'); left.innerHTML = '<strong>'+escapeHtml(s.name)+'</strong><div class="tiny">Plan: '+planSummary(s.id)+'</div>';
+    const controls = elCreate('div','');
+    const edit = elCreate('button','btn-small btn-outline'); edit.textContent='Editar';
+    const del = elCreate('button','btn-small btn-outline'); del.textContent='Eliminar';
+    edit.addEventListener('click', ()=>{ const name=prompt('Nuevo nombre:',s.name); if(name){ s.name=name.trim(); safeSave(STORAGE.subjects, subjects); renderAll(); } });
+    del.addEventListener('click', ()=>{ if(confirm('Eliminar materia y su programación?')){ schedule = schedule.filter(sc=>sc.subjectId!==s.id); subjects = subjects.filter(ss=>ss.id!==s.id); safeSave(STORAGE.schedule, schedule); safeSave(STORAGE.subjects, subjects); renderAll(); } });
+    controls.appendChild(edit); controls.appendChild(del);
+    box.appendChild(left); box.appendChild(controls);
+    // KPIs
+    const stats = subjectStats(s.id);
+    const kpi = elCreate('div','kpi');
+    const pbox = elCreate('div','box'); pbox.innerHTML='<div>Presente</div><b>'+Math.round(stats.presentPct)+'%</b>';
+    const jbox = elCreate('div','box'); jbox.innerHTML='<div>Justificado</div><b>'+Math.round(stats.excusedPct)+'%</b>';
+    const nbox = elCreate('div','box'); nbox.innerHTML='<div>No justificado</div><b>'+Math.round(stats.unexcusedPct)+'%</b>';
+    kpi.appendChild(pbox); kpi.appendChild(jbox); kpi.appendChild(nbox);
+    wrap.appendChild(box); wrap.appendChild(kpi);
+    container.appendChild(wrap);
+  });
+}
+
+function planSummary(subjectId){
+  const plans = schedule.filter(s=>s.subjectId===subjectId).sort((a,b)=>parseTime(a.time)-parseTime(b.time));
+  if(!plans.length) return '— (no programada)';
+  return plans.map(p=>['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'][p.dow]+' '+p.time).join(' · ');
+}
+
+function renderToday(){
+  const container = el('todayClasses'); container.innerHTML='';
+  const today = new Date(); const ds = fmt(today);
+  ensureDefaultAttendance(ds);
+  const classes = classesForDate(ds);
+  if (!classes.length){ container.innerHTML='<div class="tiny">Hoy no hay clases programadas.</div>'; return; }
+  classes.forEach(c=>{
+    const s = subjects.find(x=>x.id===c.subjectId) || {name:'(eliminada)'};
+    const state = (attendance[ds]||{})[c.subjectId] || 'P';
+    const row = elCreate('div','subject'); row.style.background = state==='P'? 'var(--present)': state==='J'? 'var(--excused)': 'var(--unexcused)';
+    row.innerHTML = '<div><strong>'+escapeHtml(s.name)+'</strong><div class="tiny">Hoy a las '+c.time+'</div></div>';
+    const ctrl = elCreate('div','');
+    ['P','J','NJ'].forEach(code=>{
+      const btn = elCreate('button','btn-small'); btn.textContent = code; if(code!==state) btn.classList.add('btn-outline');
+      btn.addEventListener('click', ()=>{ attendance[ds] = attendance[ds] || {}; attendance[ds][c.subjectId]=code; safeSave(STORAGE.attendance, attendance); renderAll(); });
+      ctrl.appendChild(btn);
+    });
+    row.appendChild(ctrl);
+    container.appendChild(row);
+  });
+}
+
+function renderCalendar(){
+  const container = el('calendar'); container.innerHTML='';
+  const days = [];
+  for(let t=START.getTime(); t<=END.getTime(); t+=oneDay) days.push(new Date(t));
+  let monthDiv = null, curMonth=-1;
+  days.forEach(d=>{
+    if(d.getMonth()!==curMonth){ curMonth=d.getMonth(); const h = elCreate('h3','',''+d.toLocaleDateString('es-ES',{month:'long', year:'numeric'})); container.appendChild(h); monthDiv = elCreate('div','grid'); container.appendChild(monthDiv); }
+    const ds = fmt(d);
+    const weekend = d.getDay()===0 || d.getDay()===6;
+    const holiday = holidays.includes(ds);
+    const classes = classesForDate(ds);
+    const att = attendance[ds]||{};
+    let status = 'none';
+    if (classes.some(c=> (att[c.subjectId]||'P')==='NJ')) status='nj';
+    else if (classes.some(c=> (att[c.subjectId]||'P')==='J')) status='j';
+    else if (classes.length) status='p';
+    const dayEl = elCreate('div','day'); dayEl.id='day-'+ds;
+    if (weekend) dayEl.classList.add('weekend');
+    if (holiday) dayEl.classList.add('holiday');
+    dayEl.style.background = status==='nj'? 'var(--unexcused)': status==='j'? 'var(--excused)': status==='p'? 'var(--present)': 'transparent';
+    dayEl.innerHTML = '<div class="tiny"><strong>'+d.getDate()+'</strong> '+['D','L','M','X','J','V','S'][d.getDay()]+'</div>';
+    const tagWrap = elCreate('div','tiny');
+    if (weekend) tagWrap.innerHTML += ' Fin de semana';
+    if (holiday) tagWrap.innerHTML += ' Festivo/Vacaciones';
+    if (classes.length) tagWrap.innerHTML += ' · '+classes.length+' clase(s)';
+    dayEl.appendChild(tagWrap);
+    const btn = elCreate('button','btn-small btn-outline'); btn.textContent='Gestionar'; btn.disabled = !classes.length;
+    btn.addEventListener('click', ()=> openDayEditor(ds));
+    dayEl.appendChild(btn);
+    monthDiv.appendChild(dayEl);
+  });
+}
+
+function openDayEditor(dateStr){
+  ensureDefaultAttendance(dateStr);
+  const classes = classesForDate(dateStr);
+  if(!classes.length){ alert('No hay clases programadas este día.'); return; }
+  // small UI prompt style using prompt per class (simple, robust)
+  classes.forEach(c=>{
+    const subj = subjects.find(s=>s.id===c.subjectId) || {name:'(eliminada)'};
+    const current = (attendance[dateStr]||{})[c.subjectId] || 'P';
+    const r = prompt('['+dateStr+'] '+subj.name+' ('+c.time+')\\nP = Presente, J = Justificado, NJ = No justificado\\nActual: '+current+'\\nEscribe P, J o NJ (vacío para mantener)');
+    if (r && ['P','J','NJ'].includes(r.toUpperCase())){
+      attendance[dateStr][c.subjectId]=r.toUpperCase();
+    }
+  });
+  safeSave(STORAGE.attendance, attendance);
+  renderAll();
+}
+
+function subjectStats(subjectId){
+  let total=0,p=0,j=0,nj=0;
+  for(let t=START.getTime(); t<=END.getTime(); t+=oneDay){
+    const d=new Date(t); const ds=fmt(d);
+    if (isHoliday(ds)) continue;
+    const todays = schedule.filter(s=>s.subjectId===subjectId && s.dow===d.getDay());
+    if(!todays.length) continue;
+    total += todays.length;
+    todays.forEach(()=>{
+      const state = (attendance[ds]||{})[subjectId] || 'P';
+      if(state==='P') p++; else if(state==='J') j++; else nj++;
+    });
+  }
+  return { total, p, j, nj, presentPct: total? p/total*100:0, excusedPct: total? j/total*100:0, unexcusedPct: total? nj/total*100:0, overLimit: total? (nj/total>0.25):false };
+}
+
+function renderStats(){
+  const container = document.getElementById('stats'); container.innerHTML='';
+  subjects.forEach(s=>{
+    const ss = subjectStats(s.id);
+    const div = elCreate('div','subject');
+    // header
+    div.innerHTML = '<div><strong>'+escapeHtml(s.name)+'</strong><div class="tiny">'+ss.total+' clases en el periodo</div></div>';
+    // KPI container
+    const kpi = elCreate('div','kpi');
+    const pBox = elCreate('div','box'); pBox.innerHTML = '<div>P</div><b>'+Math.round(ss.presentPct)+'%</b>';
+    const jBox = elCreate('div','box'); jBox.innerHTML = '<div>J</div><b>'+Math.round(ss.excusedPct)+'%</b>';
+    const njBox = elCreate('div','box');
+    // apply color rules directly on the njBox element for reliability
+    const njPct = Math.round(ss.unexcusedPct);
+    if (ss.unexcusedPct >= 25) {
+      njBox.style.background = '#ffebee'; njBox.style.color = '#b00020';
+    } else if (ss.unexcusedPct >= 20) {
+      njBox.style.background = '#fff8e1'; njBox.style.color = '#f57f17';
+    }
+    njBox.innerHTML = '<div>NJ</div><b>'+njPct+'%</b>';
+    kpi.appendChild(pBox); kpi.appendChild(jBox); kpi.appendChild(njBox);
+    div.appendChild(kpi);
+    container.appendChild(div);
+  });
+
+  // Totales generales
+  let gTotal=0,gP=0,gJ=0,gNJ=0;
+  subjects.forEach(s=>{ const t=subjectStats(s.id); gTotal+=t.total; gP+=t.p; gJ+=t.j; gNJ+=t.nj; });
+  const totals = elCreate('div','kpi');
+  const gPres = elCreate('div','box'); gPres.innerHTML = '<div>Presente</div><b>'+(gTotal?Math.round(gP/gTotal*100):0)+'%</b>';
+  const gJbx = elCreate('div','box'); gJbx.innerHTML = '<div>Justificado</div><b>'+(gTotal?Math.round(gJ/gTotal*100):0)+'%</b>';
+  const gNJbx = elCreate('div','box');
+  const gNJpct = gTotal?Math.round(gNJ/gTotal*100):0;
+  if (gNJpct >= 25) { gNJbx.style.background = '#ffebee'; gNJbx.style.color = '#b00020'; }
+  else if (gNJpct >= 20) { gNJbx.style.background = '#fff8e1'; gNJbx.style.color = '#f57f17'; }
+  gNJbx.innerHTML = '<div>No justificado</div><b>'+gNJpct+'%</b>';
+  totals.appendChild(gPres); totals.appendChild(gJbx); totals.appendChild(gNJbx);
+  container.appendChild(totals);
+}
+
+
+function renderNotifications(){
+  const listEl = document.getElementById('notificationsList');
+  const msgs = [];
+  subjects.forEach(s => {
+    const stats = subjectStats(s.id);
+    if (stats.unexcusedPct >= 25) {
+      msgs.push('Haz superado en tu materia ' + escapeHtml(s.name) + ' el 25 % de faltas injustificadas');
+    }
+  });
+  if (!msgs.length) {
+    listEl.innerHTML = 'No hay notificaciones.';
+  } else {
+    listEl.innerHTML = msgs.map(m=>'<div style="padding:.4rem 0;border-bottom:1px dashed var(--border)">'+m+'</div>').join('');
+  }
+}
+
+
+
+// ---- Perfil de estudiante ------------------------------------------------
+const PROFILE_KEY = 'ras_profile_v1';
+window.openProfile = function(){
+  loadProfileToForm();
+  const modal = document.getElementById('profileModal');
+  if(modal) modal.style.display='flex';
+}
+window.closeProfile = function(){ const modal = document.getElementById('profileModal'); if(modal) modal.style.display='none'; }
+window.loadProfileToForm = function(){
+  try{
+    const p = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}');
+    document.getElementById('profileName').value = p.name || '';
+    document.getElementById('profileSurname').value = p.surname || '';
+    document.getElementById('profileDob').value = p.dob || '';
+    document.getElementById('profileMessage').value = p.message || 'Hola chicos, he creado esta app para facilitarles la vida con asistencias en todo el curso espero que os sea util.';
+    const saved = document.getElementById('profileSaved'); if(saved) saved.textContent='';
+  }catch(e){ console.warn('load profile failed',e); }
+}
+window.saveProfile = function(){
+  try{
+    const p = {
+      name: document.getElementById('profileName').value.trim(),
+      surname: document.getElementById('profileSurname').value.trim(),
+      dob: document.getElementById('profileDob').value,
+      message: document.getElementById('profileMessage').value.trim()
+    };
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
+    const saved = document.getElementById('profileSaved'); if(saved) saved.textContent='Perfil guardado.';
+    // update any visible places if desired (e.g., notifications area heading)
+    setTimeout(()=>{ const saved = document.getElementById('profileSaved'); if(saved) saved.textContent=''; }, 3000);
+    closeProfile();
+  }catch(e){ alert('No se pudo guardar el perfil'); console.warn(e); }
+}
+window.resetProfile = function(){
+  if(confirm('Restablecer perfil a valores por defecto?')){
+    localStorage.removeItem(PROFILE_KEY);
+    loadProfileToForm();
+  }
+}
+// Load profile once on boot so we can use name in notifications potentially
+try{ document.addEventListener('DOMContentLoaded', ()=>{ loadProfileToForm(); }); }catch(e){}
+function renderAll(){ renderNotifications(); renderSubjects(); renderToday(); renderCalendar(); renderStats(); }
+
+// UI interactions
+document.addEventListener('DOMContentLoaded', ()=>{
+  el('addSubjectBtn').addEventListener('click', ()=>{
+    const name = el('subjectName').value.trim();
+    const dow = parseInt(el('daySelect').value,10);
+    const time = el('timeSelect').value || '08:00';
+    if(!name){ alert('Escribe el nombre de la materia'); return; }
+    let subj = subjects.find(s=>s.name.toLowerCase()===name.toLowerCase());
+    if(!subj){ subj = {id:uuid(), name}; subjects.push(subj); safeSave(STORAGE.subjects, subjects); }
+    schedule.push({ id: uuid(), subjectId: subj.id, dow, time });
+    safeSave(STORAGE.schedule, schedule);
+    el('subjectName').value='';
+    renderAll();
+  });
+
+  el('clearAllBtn').addEventListener('click', ()=>{
+    if(confirm('Borrar todo (materias, plan, asistencia)?')){
+      subjects=[]; schedule=[]; attendance={}; safeSave(STORAGE.subjects, subjects); safeSave(STORAGE.schedule, schedule); safeSave(STORAGE.attendance, attendance); renderAll();
+    }
+  });
+
+  el('goToToday').addEventListener('click', ()=>{
+    const id = 'day-'+fmt(new Date()); const node = document.getElementById(id); if(node) node.scrollIntoView({behavior:'smooth', block:'center'});
+  });
+
+  renderAll();
+});
+
+// small helpers
+function escapeHtml(s){ return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+</script>
+</body>
+</html>
